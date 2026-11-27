@@ -3,6 +3,9 @@
 Página de cadastro/login com animação + página da aula com vídeo do YouTube, chat ao vivo e material para baixar.
 Os leads ficam salvos no **Supabase** e são enviados ao **CRM** da Concept Agência Digital.
 
+**Demonstração online:** https://guleite.github.io/concept-lives/
+(roda em modo demonstração: crie uma conta qualquer para entrar; os dados ficam só no seu navegador)
+
 ```
 ├── index.html                 ← entrada (login / cadastro / esqueci a senha)
 ├── live.html                  ← aula: vídeo, chat ao vivo, quem está assistindo, downloads
