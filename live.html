@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Aula ao vivo · Concept Lives</title>
+  <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#070707">
+  <link rel="icon" type="image/png" href="assets/img/favicon.png">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,100..900&display=swap">
+  <link rel="stylesheet" href="assets/css/style.css">
+
+  <script src="assets/js/config.js"></script>
+  <script src="assets/js/common.js"></script>
+  <!-- Veio da transição amarela do login? Já pinta a tela de carregamento em amarelo. -->
+  <script>
+    try {
+      if (sessionStorage.getItem("cl_warp")) {
+        document.documentElement.classList.add("from-warp");
+        sessionStorage.removeItem("cl_warp");
+      }
+    } catch (e) {}
+  </script>
+</head>
+<body class="page-live">
+  <canvas class="bg-canvas" id="bg" aria-hidden="true"></canvas>
+  <div class="grain" aria-hidden="true"></div>
+
+  <div class="boot" id="boot" role="status">
+    <img class="boot__o" src="assets/img/balao-o.png" alt="">
+    <span class="sr-only">Carregando a aula...</span>
+  </div>
+
+  <header class="topbar">
+    <a class="topbar__brand" href="https://conceptagencia.com.br/" target="_blank" rel="noopener">
+      <img src="assets/img/logo-concept-amarela.png" alt="Concept agência digital" width="931" height="220">
+      <span class="topbar__sep" aria-hidden="true"></span>
+      <span class="topbar__label">Lives</span>
+    </a>
+    <div class="topbar__right">
+      <span class="viewers" id="viewers" hidden title="Pessoas assistindo agora">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+        <b id="viewers-n">1</b> <span class="lbl">assistindo</span>
+      </span>
+      <div class="user-chip">
+        <span class="avatar avatar--y" id="me-avatar" aria-hidden="true"></span>
+        <span class="user-chip__name" id="me-name"></span>
+      </div>
+      <button class="btn btn--ghost" id="logout" type="button">Sair</button>
+    </div>
+  </header>
+
+  <main class="live">
+    <section class="stage" aria-labelledby="live-title">
+      <div class="info" id="info">
+        <div class="info__top">
+          <span class="pill" id="status-pill"></span>
+          <div class="info__meta" id="live-meta"></div>
+        </div>
+        <h1 class="info__title" id="live-title"></h1>
+        <p class="info__desc" id="live-desc"></p>
+      </div>
+      <div class="player" id="player"></div>
+    </section>
+
+    <aside class="chat" aria-label="Chat ao vivo">
+      <div class="chat__head">
+        <h2 class="chat__title"><img src="assets/img/balao-o.png" alt="" width="20" height="20">Chat ao vivo</h2>
+        <span class="viewers" id="chat-status"><span class="dot dot--off"></span><span>conectando</span></span>
+      </div>
+      <div class="chat__body">
+        <ol class="chat__list" id="chat-list" role="log" aria-label="Mensagens do chat"></ol>
+        <button class="chat__new" id="chat-new" type="button" hidden>
+          <span id="chat-new-n">Novas mensagens</span>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14m-6-6 6 6 6-6"/></svg>
+        </button>
+      </div>
+      <form class="chat__form" id="chat-form" autocomplete="off">
+        <label class="sr-only" for="chat-input">Escreva sua mensagem</label>
+        <input class="chat__input" id="chat-input" type="text" maxlength="300" placeholder="Escreva sua pergunta ou comentário..." enterkeyhint="send">
+        <button class="chat__send" type="submit" aria-label="Enviar mensagem" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14m-6-6 6 6-6 6"/></svg>
+        </button>
+      </form>
+      <p class="chat__closed" id="chat-closed" hidden>O chat desta aula está fechado.</p>
+    </aside>
+  </main>
+
+  <section class="downloads" id="materiais" aria-labelledby="dl-title">
+    <div class="downloads__head">
+      <h2 class="downloads__title" id="dl-title">Material complementar <span class="count" id="dl-count" hidden></span></h2>
+    </div>
+    <div class="dl-grid" id="dl-grid"></div>
+  </section>
+
+  <footer class="site-foot">
+    <span>© <span id="ano">2026</span> Concept Agência Digital · Brasília-DF</span>
+    <a href="https://conceptagencia.com.br/" target="_blank" rel="noopener">conceptagencia.com.br</a>
+    <a href="https://www.instagram.com/conceptagenciadigital/" target="_blank" rel="noopener">@conceptagenciadigital</a>
+  </footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.118.0/dist/umd/supabase.min.js"></script>
+  <script src="assets/js/api.js"></script>
+  <script src="assets/js/bg-animation.js"></script>
+  <script src="assets/js/live.js"></script>
+</body>
+</html>

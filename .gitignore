@@ -1,0 +1,13 @@
+# Sistema
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Segredos e configurações locais (nunca publicar)
+.env
+.env.*
+supabase/.temp/
+supabase/.branches/
+
+# Documentos internos
+*.pdf
