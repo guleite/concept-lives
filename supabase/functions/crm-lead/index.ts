@@ -26,6 +26,17 @@ const cors = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 
+// O Supabase entrega as chaves à função sozinho. As novas (SUPABASE_SECRET_KEYS)
+// substituem a service_role, que sai de linha no início de 2027.
+function chaveSecreta(): string {
+  try {
+    const novas = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
+    const chave = novas.default ?? Object.values(novas)[0];
+    if (chave) return String(chave);
+  } catch { /* projeto ainda sem as chaves novas */ }
+  return Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+}
+
 type Lead = {
   id: string;
   nome: string;
@@ -51,7 +62,7 @@ Deno.serve(async (req) => {
   if (req.method !== "POST") return json({ error: "método não permitido" }, 405);
 
   try {
-    const admin = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
+    const admin = createClient(Deno.env.get("SUPABASE_URL")!, chaveSecreta(), {
       auth: { persistSession: false },
     });
 

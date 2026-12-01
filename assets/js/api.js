@@ -28,6 +28,27 @@
     try { return JSON.parse(sessionStorage.getItem("cl_utm") || "{}"); } catch (e) { return {}; }
   };
 
+  /* ---------------- Qual aula mostrar quando o link não diz qual ----------------
+     1º a que está ao vivo; 2º a próxima agendada; 3º a última encerrada. */
+  API.escolherLive = function (lives) {
+    var agora = Date.now();
+    var t = function (l) { return l.inicio_em ? new Date(l.inicio_em).getTime() : 0; };
+    var recente = function (a, b) { return (t(b) || new Date(b.created_at || 0)) - (t(a) || new Date(a.created_at || 0)); };
+    var de = function (s) { return lives.filter(function (l) { return l.status === s; }); };
+    var aoVivo = de("ao_vivo").sort(recente)[0];
+    if (aoVivo) return aoVivo;
+    var agendadas = de("agendada");
+    var proxima = agendadas.filter(function (l) { return t(l) > agora - 6 * 36e5; }).sort(function (a, b) { return t(a) - t(b); })[0];
+    return proxima || agendadas.filter(function (l) { return !t(l); })[0] || de("encerrada").sort(recente)[0] || lives.slice().sort(recente)[0] || null;
+  };
+
+  // Nome do arquivo na hora de baixar: título do material + extensão original.
+  API.nomeArquivo = function (m) {
+    var ext = (String(m.arquivo_path || m.arquivo_url || "").split(/[?#]/)[0].match(/\.([a-z0-9]{1,5})$/i) || [])[1];
+    var base = String(m.titulo || "material").replace(/[\\/:*?"<>|]+/g, " ").trim();
+    return base + (ext ? "." + ext.toLowerCase() : "");
+  };
+
   /* ---------------- Mensagens de erro em português ---------------- */
   API.mensagemErro = function (err) {
     var m = String((err && (err.message || err.error_description || err.msg)) || err || "");
@@ -45,7 +66,12 @@
     if (low.indexOf("failed to fetch") > -1 || low.indexOf("network") > -1)
       return "Sem conexão com o servidor. Verifique sua internet.";
     if (m.indexOf("CHAT:") === 0) return m.replace("CHAT:", "").trim();
-    if (low.indexOf("row-level security") > -1) return "O chat desta aula está fechado no momento.";
+    if (low.indexOf("row-level security") > -1 && low.indexOf("chat_mensagens") > -1) return "O chat desta aula está fechado no momento.";
+    if (low.indexOf("row-level security") > -1 || low.indexOf("permission denied") > -1 || low.indexOf("json object requested") > -1)
+      return "Você não tem permissão para fazer isso.";
+    if (low.indexOf("lives_slug_key") > -1) return "Já existe uma live com esse link. Escolha outro.";
+    if (low.indexOf("exceeded the maximum allowed size") > -1 || low.indexOf("payload too large") > -1)
+      return "O arquivo é maior que o limite de 50 MB. Use um link do Google Drive.";
     return m || "Algo deu errado. Tente novamente.";
   };
 
@@ -105,19 +131,26 @@
     API.getProfile = async function () {
       var s = await API.getSession();
       if (!s) return null;
-      var res = await sb.from("leads").select("id,nome,email,equipe").eq("id", s.user.id).maybeSingle();
+      var res = await sb.from("leads").select("id,nome,email,equipe,admin").eq("id", s.user.id).maybeSingle();
       if (res.data) return res.data;
       var md = s.user.user_metadata || {};
-      return { id: s.user.id, nome: md.nome || s.user.email.split("@")[0], email: s.user.email, equipe: false };
+      return { id: s.user.id, nome: md.nome || s.user.email.split("@")[0], email: s.user.email, equipe: false, admin: false };
+    };
+
+    API.getConfig = async function () {
+      var res = await sb.from("configuracoes").select("chave,valor");
+      if (res.error) throw res.error;
+      var c = {};
+      res.data.forEach(function (r) { c[r.chave] = r.valor; });
+      return c;
     };
 
     API.getLive = async function (slug) {
       var q = sb.from("lives").select("*").eq("ativa", true);
       if (slug) q = q.eq("slug", slug);
-      else q = q.order("inicio_em", { ascending: false, nullsFirst: false }).order("created_at", { ascending: false });
-      var res = await q.limit(1).maybeSingle();
+      var res = await q.order("created_at", { ascending: false }).limit(200);
       if (res.error) throw res.error;
-      return res.data;
+      return slug ? res.data[0] || null : API.escolherLive(res.data);
     };
 
     API.listMessages = async function (liveId) {
@@ -141,10 +174,19 @@
     };
 
     API.listMateriais = async function (liveId) {
-      var res = await sb.from("materiais").select("id,titulo,descricao,arquivo_url,tipo,tamanho,ordem")
-        .eq("live_id", liveId).order("ordem", { ascending: true }).order("created_at", { ascending: true });
+      var res = await sb.from("materiais").select("id,titulo,descricao,arquivo_url,arquivo_path,tipo,tamanho,ordem")
+        .eq("live_id", liveId).eq("liberado", true)
+        .order("ordem", { ascending: true }).order("created_at", { ascending: true });
       if (res.error) throw res.error;
       return res.data;
+    };
+
+    // Arquivo enviado pelo painel: gera um link temporário, só para quem está conectado.
+    API.urlMaterial = async function (m) {
+      if (!m.arquivo_path) return m.arquivo_url;
+      var res = await sb.storage.from("materiais").createSignedUrl(m.arquivo_path, 3600, { download: API.nomeArquivo(m) });
+      if (res.error) throw res.error;
+      return res.data.signedUrl;
     };
 
     API.registrarAcesso = async function (liveId) {
@@ -201,6 +243,7 @@
   var authCbs = [];
   var wait = function (ms) { return new Promise(function (r) { setTimeout(r, ms); }); };
   var demo = cfg.demo || {};
+  var LIVE_DEMO = "demo-live";
 
   async function hash(s) {
     if (window.crypto && crypto.subtle) {
@@ -255,57 +298,86 @@
     var s = await API.getSession();
     if (!s) return null;
     var u = LS.get("cl_demo_users", {})[s.user.email] || {};
-    return { id: s.user.id, nome: u.nome || s.user.user_metadata.nome, email: s.user.email, equipe: false };
+    return { id: s.user.id, nome: u.nome || s.user.user_metadata.nome, email: s.user.email, equipe: !!u.equipe, admin: !!u.admin };
   };
 
-  API.getLive = async function () { await wait(250); return Object.assign({}, demo.live); };
-
-  function seedMessages() {
+  /* ---------- Dados de exemplo (o painel edita estes mesmos dados) ---------- */
+  function lives(v) {
+    if (v) { LS.set("cl_demo_lives", v); return v; }
+    var l = LS.get("cl_demo_lives", null);
+    return l || lives([Object.assign({ created_at: new Date().toISOString(), ativa: true }, demo.live, { id: LIVE_DEMO })]);
+  }
+  function materiais(v) {
+    if (v) { LS.set("cl_demo_materiais", v); return v; }
+    var m = LS.get("cl_demo_materiais", null);
+    return m || materiais((demo.materiais || []).map(function (x, i) {
+      return Object.assign({ live_id: LIVE_DEMO, ordem: i + 1, liberado: true, created_at: new Date().toISOString() }, x);
+    }));
+  }
+  function mensagens(v) {
+    if (v) { LS.set("cl_demo_msgs", v.slice(-300)); return v; }
     var msgs = LS.get("cl_demo_msgs", null);
     if (msgs) return msgs;
     var t = Date.now();
-    msgs = [
+    return mensagens([
       { id: 1, user_id: "equipe", nome: "Equipe Concept", equipe: true, mensagem: "Sejam bem-vindos! Deixem aqui de onde vocês estão assistindo.", created_at: new Date(t - 9 * 60000).toISOString() },
       { id: 2, user_id: "p1", nome: "Mariana Lopes", equipe: false, mensagem: "Brasília, Asa Norte!", created_at: new Date(t - 8 * 60000).toISOString() },
       { id: 3, user_id: "p2", nome: "Rafael Tavares", equipe: false, mensagem: "Boa tarde, pessoal. Vai ter o material depois?", created_at: new Date(t - 6 * 60000).toISOString() },
       { id: 4, user_id: "equipe", nome: "Equipe Concept", equipe: true, mensagem: "Vai sim, Rafael! Os materiais aparecem logo abaixo do vídeo.", created_at: new Date(t - 5 * 60000).toISOString() },
-    ];
-    LS.set("cl_demo_msgs", msgs);
-    return msgs;
+    ]);
   }
+  function daLive(liveId) {
+    return function (m) { return (m.live_id || LIVE_DEMO) === liveId; };
+  }
+  function avisar(ev) { if (bc) bc.postMessage(ev); }
 
-  API.listMessages = async function () { return seedMessages().slice(-80); };
+  API.getConfig = async function () { return LS.get("cl_demo_config", {}); };
+
+  API.getLive = async function (slug) {
+    await wait(200);
+    var on = lives().filter(function (l) { return l.ativa !== false; });
+    var l = slug ? on.filter(function (x) { return x.slug === slug; })[0] : API.escolherLive(on);
+    return l ? Object.assign({}, l) : null;
+  };
+
+  API.listMessages = async function (liveId) { return mensagens().filter(daLive(liveId)).slice(-80); };
   API.listMessagesSince = async function (liveId, afterId) {
-    return seedMessages().filter(function (m) { return m.id > (afterId || 0); });
+    return mensagens().filter(daLive(liveId)).filter(function (m) { return m.id > (afterId || 0); });
   };
 
   var lastSent = 0;
   API.sendMessage = async function (liveId, texto) {
+    var me = await API.getProfile();
+    var u = LS.get("cl_demo_users", {})[me.email] || {};
+    if (u.chat_bloqueado) throw new Error("CHAT: Você não pode enviar mensagens neste chat.");
     if (Date.now() - lastSent < 2000) throw new Error("CHAT: Calma! Espere 2 segundos entre as mensagens.");
     lastSent = Date.now();
-    var me = await API.getProfile();
-    var msgs = seedMessages();
-    var msg = { id: Date.now(), user_id: me.id, nome: me.nome, equipe: false, mensagem: texto, created_at: new Date().toISOString() };
-    msgs.push(msg);
-    LS.set("cl_demo_msgs", msgs.slice(-200));
-    if (bc) bc.postMessage({ type: "msg", msg: msg });
+    var msg = { id: Date.now(), live_id: liveId, user_id: me.id, nome: me.nome, equipe: me.equipe, mensagem: texto, created_at: new Date().toISOString() };
+    mensagens(mensagens().concat(msg));
+    avisar({ type: "msg", msg: msg });
     return msg;
   };
 
-  // Na demonstração, o 3º material é "liberado ao vivo" 20s depois de abrir a página.
-  var demoStart = Date.now();
-  API.listMateriais = async function () {
-    var list = (demo.materiais || []).slice();
-    return Date.now() - demoStart > 20000 ? list : list.slice(0, Math.max(0, list.length - 1));
+  API.listMateriais = async function (liveId) {
+    return materiais()
+      .filter(function (m) { return m.live_id === liveId && m.liberado; })
+      .sort(function (a, b) { return a.ordem - b.ordem; });
+  };
+  API.urlMaterial = async function (m) {
+    if (!m.arquivo_path) return m.arquivo_url;
+    var data = LS.get("cl_demo_file_" + m.arquivo_path, null);
+    if (!data) throw new Error("Arquivo não encontrado nesta demonstração.");
+    return URL.createObjectURL(await (await fetch(data)).blob());
   };
 
-  API.registrarAcesso = async function () {};
-  API.syncCRM = async function (liveId) {
+  API.registrarAcesso = async function (liveId) {
     var me = await API.getProfile();
-    var log = LS.get("cl_demo_crm_log", []);
-    log.push({ email: me && me.email, live: liveId, em: new Date().toISOString() });
-    LS.set("cl_demo_crm_log", log.slice(-50));
-    console.info("[CRM • demonstração] lead que seria enviado ao CRM:", me);
+    var a = LS.get("cl_demo_acessos", []);
+    a.push({ user_id: me.id, live_id: liveId, created_at: new Date().toISOString() });
+    LS.set("cl_demo_acessos", a.slice(-500));
+  };
+  API.syncCRM = async function () {
+    console.info("[CRM • demonstração] lead que seria enviado ao CRM:", await API.getProfile());
   };
 
   API.subscribeLive = function (live, me, h) {
@@ -317,38 +389,50 @@
       Object.keys(peers).forEach(function (k) { if (now - peers[k] > 6000) delete peers[k]; });
       h.onPresence && h.onPresence(1 + Object.keys(peers).length);
     }
+    function onEvent(e) {
+      var d = e.data || {};
+      if (d.type === "msg" && daLive(live.id)(d.msg) && h.onMessage) h.onMessage(d.msg);
+      if (d.type === "del" && h.onDelete) h.onDelete(d.id);
+      // o localStorage da outra aba pode levar um instante para chegar aqui
+      if (d.type === "materiais" && d.live_id === live.id && h.onMateriais) setTimeout(h.onMateriais, 400);
+      if (d.type === "live" && d.live.id === live.id && h.onLive) h.onLive(d.live);
+      if (d.type === "ping" && d.tab !== tabId) { peers[d.tab] = Date.now(); countPeers(); }
+    }
     if (bc) {
-      bc.onmessage = function (e) {
-        var d = e.data || {};
-        if (d.type === "msg" && h.onMessage) h.onMessage(d.msg);
-        if (d.type === "ping" && d.tab !== tabId) { peers[d.tab] = Date.now(); countPeers(); }
-      };
-      var ping = function () { bc.postMessage({ type: "ping", tab: tabId }); countPeers(); };
+      bc.addEventListener("message", onEvent);
+      var ping = function () { avisar({ type: "ping", tab: tabId }); countPeers(); };
       ping();
       timers.push(setInterval(ping, 3000));
     } else {
       h.onPresence && h.onPresence(1);
     }
-    // Algumas mensagens simuladas para mostrar o chat em tempo real.
+    // Algumas mensagens simuladas para mostrar o chat em tempo real (só na aula de exemplo).
     var falas = [
       ["Camila Souza", "Que aula boa! Já anotei várias ideias."],
       ["Diego Martins", "Qual o investimento mínimo pra começar no Meta Ads?"],
       ["Equipe Concept", "Ótima pergunta, Diego! Vamos responder no próximo bloco.", true],
       ["Lívia Rocha", "Baixei a planilha, muito útil."],
     ];
-    if (!sessionStorage.getItem("cl_demo_sim")) {
+    if (live.id === LIVE_DEMO && live.status === "ao_vivo" && !sessionStorage.getItem("cl_demo_sim")) {
       sessionStorage.setItem("cl_demo_sim", "1");
       falas.forEach(function (f, i) {
         timers.push(setTimeout(function () {
-          var msg = { id: Date.now(), user_id: "sim" + i, nome: f[0], equipe: !!f[2], mensagem: f[1], created_at: new Date().toISOString() };
+          var msg = { id: Date.now(), live_id: live.id, user_id: "sim" + i, nome: f[0], equipe: !!f[2], mensagem: f[1], created_at: new Date().toISOString() };
+          mensagens(mensagens().concat(msg));
+          avisar({ type: "msg", msg: msg });
           h.onMessage && h.onMessage(msg);
         }, 9000 + i * 11000));
       });
     }
-    timers.push(setTimeout(function () { h.onMateriais && h.onMateriais(); }, 20500));
     setTimeout(function () { h.onStatus && h.onStatus("SUBSCRIBED"); }, 300);
-    return function () { timers.forEach(function (t) { clearTimeout(t); clearInterval(t); }); };
+    return function () {
+      if (bc) bc.removeEventListener("message", onEvent);
+      timers.forEach(function (x) { clearTimeout(x); clearInterval(x); });
+    };
   };
+
+  // Ganchos usados pelo painel (api-admin.js) no modo demonstração.
+  API._demo = { LS: LS, bc: bc, hash: hash, sessionFor: sessionFor, lives: lives, materiais: materiais, mensagens: mensagens, daLive: daLive, avisar: avisar };
 
   window.ConceptAPI = API;
 })();

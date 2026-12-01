@@ -1,7 +1,16 @@
 -- ============================================================================
 --  CONCEPT LIVES — banco de dados (Supabase / Postgres)
 --  Como usar: Supabase → SQL Editor → New query → cole TUDO → Run.
---  Pode rodar de novo sem problema (o script é idempotente).
+--  Pode rodar de novo sem problema: nada é apagado nem duplicado.
+--
+--  DEPOIS DE RODAR, vire administrador (uma vez só):
+--    1) cadastre-se normalmente pela tela de entrada do site;
+--    2) rode aqui, com o e-mail que você acabou de cadastrar:
+--
+--       update public.leads set admin = true, equipe = true
+--       where email = 'seu-email@conceptagencia.com.br';
+--
+--  A partir daí, tudo é feito pelo painel (admin.html), sem SQL.
 -- ============================================================================
 
 -- ---------------------------------------------------------------------------
@@ -20,7 +29,6 @@ create table if not exists public.leads (
   utm_campaign          text,
   utm_content           text,
   utm_term              text,
-  equipe                boolean not null default false,  -- marque TRUE para quem é da Concept (selo no chat)
   crm_cadastro_enviado  boolean not null default false,
   crm_status            text,                            -- 'ok' | 'erro'
   crm_erro              text,
@@ -29,13 +37,40 @@ create table if not exists public.leads (
   ultimo_acesso         timestamptz,
   created_at            timestamptz not null default now()
 );
+alter table public.leads add column if not exists equipe         boolean not null default false; -- selo "Concept" no chat
+alter table public.leads add column if not exists admin          boolean not null default false; -- acesso ao painel
+alter table public.leads add column if not exists chat_bloqueado boolean not null default false; -- silenciado no chat
 create index if not exists leads_email_idx on public.leads (lower(email));
-
 alter table public.leads enable row level security;
+
+-- Quem está conectado é administrador?
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select exists (select 1 from public.leads where id = (select auth.uid()) and admin);
+$$;
+revoke all on function public.is_admin() from public, anon;
+grant execute on function public.is_admin() to authenticated;
+
+-- Pelo site, ninguém cria nem apaga leads direto; e o administrador só pode
+-- mudar estes três campos (o resto vem do cadastro ou do servidor).
+revoke insert, update, delete, truncate on public.leads from anon, authenticated;
+grant update (equipe, admin, chat_bloqueado) on public.leads to authenticated;
+
 drop policy if exists "lead vê o próprio cadastro" on public.leads;
 create policy "lead vê o próprio cadastro" on public.leads
   for select to authenticated using ((select auth.uid()) = id);
--- (sem policy de UPDATE/DELETE: a pessoa não altera campos como "equipe" ou os do CRM)
+drop policy if exists "admin vê todos os leads" on public.leads;
+create policy "admin vê todos os leads" on public.leads
+  for select to authenticated using ((select public.is_admin()));
+drop policy if exists "admin ajusta leads" on public.leads;
+create policy "admin ajusta leads" on public.leads
+  for update to authenticated
+  using ((select public.is_admin())) with check ((select public.is_admin()));
 
 -- Cria o lead quando alguém se cadastra no site
 create or replace function public.handle_new_user()
@@ -46,7 +81,7 @@ set search_path = ''
 as $$
 declare
   m jsonb := coalesce(new.raw_user_meta_data, '{}'::jsonb);
-  consent boolean := coalesce((m ->> 'consentimento')::boolean, false);
+  consent boolean := coalesce(m ->> 'consentimento', 'false') = 'true';
 begin
   insert into public.leads (
     id, nome, email, whatsapp, empresa, consentimento, consentimento_em,
@@ -66,14 +101,35 @@ begin
   return new;
 end;
 $$;
+revoke all on function public.handle_new_user() from public, anon, authenticated;
 
 drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
 
+-- Excluir o cadastro de uma pessoa (pedido de LGPD). Apaga tudo dela.
+create or replace function public.admin_excluir_pessoa(pessoa uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if not public.is_admin() then
+    raise exception 'Apenas administradores podem excluir cadastros.';
+  end if;
+  if pessoa = (select auth.uid()) then
+    raise exception 'Você não pode excluir o seu próprio cadastro.';
+  end if;
+  delete from auth.users where id = pessoa;
+end;
+$$;
+revoke all on function public.admin_excluir_pessoa(uuid) from public, anon;
+grant execute on function public.admin_excluir_pessoa(uuid) to authenticated;
+
 -- ---------------------------------------------------------------------------
--- 2) LIVES — cada aula. Para trocar de aula, edite/insira uma linha aqui.
+-- 2) LIVES — cada aula (cadastradas pelo painel)
 -- ---------------------------------------------------------------------------
 create table if not exists public.lives (
   id           uuid primary key default gen_random_uuid(),
@@ -94,22 +150,32 @@ alter table public.lives enable row level security;
 drop policy if exists "logados veem aulas ativas" on public.lives;
 create policy "logados veem aulas ativas" on public.lives
   for select to authenticated using (ativa);
+drop policy if exists "admin gerencia aulas" on public.lives;
+create policy "admin gerencia aulas" on public.lives
+  for all to authenticated
+  using ((select public.is_admin())) with check ((select public.is_admin()));
 
 -- ---------------------------------------------------------------------------
 -- 3) MATERIAIS — arquivos para baixar. "liberado = true" faz aparecer na hora.
+--    O arquivo pode ser enviado pelo painel (arquivo_path) ou ser um link (arquivo_url).
 -- ---------------------------------------------------------------------------
 create table if not exists public.materiais (
   id           uuid primary key default gen_random_uuid(),
   live_id      uuid not null references public.lives (id) on delete cascade,
   titulo       text not null,
   descricao    text,
-  arquivo_url  text not null,                        -- link direto do arquivo (Hostinger, Drive, Storage...)
-  tipo         text default 'PDF',                   -- PDF, XLSX, ZIP, PPT...
-  tamanho      text,                                 -- ex.: '4,2 MB'
+  arquivo_url  text,
+  tipo         text default 'PDF',
+  tamanho      text,
   ordem        int not null default 0,
   liberado     boolean not null default true,
   created_at   timestamptz not null default now()
 );
+alter table public.materiais alter column arquivo_url drop not null;
+alter table public.materiais add column if not exists arquivo_path text;
+alter table public.materiais drop constraint if exists materiais_tem_arquivo;
+alter table public.materiais add constraint materiais_tem_arquivo
+  check (arquivo_url is not null or arquivo_path is not null);
 create index if not exists materiais_live_idx on public.materiais (live_id, ordem);
 
 alter table public.materiais enable row level security;
@@ -117,11 +183,36 @@ drop policy if exists "logados veem materiais liberados" on public.materiais;
 create policy "logados veem materiais liberados" on public.materiais
   for select to authenticated
   using (liberado and exists (select 1 from public.lives l where l.id = live_id and l.ativa));
+drop policy if exists "admin gerencia materiais" on public.materiais;
+create policy "admin gerencia materiais" on public.materiais
+  for all to authenticated
+  using ((select public.is_admin())) with check ((select public.is_admin()));
+
+-- Pasta protegida dos arquivos enviados pelo painel (até 50 MB cada).
+-- Só baixa quem está conectado, e só o que já foi liberado.
+insert into storage.buckets (id, name, public, file_size_limit)
+values ('materiais', 'materiais', false, 52428800)
+on conflict (id) do nothing;
+
+drop policy if exists "admin gerencia arquivos de materiais" on storage.objects;
+create policy "admin gerencia arquivos de materiais" on storage.objects
+  for all to authenticated
+  using (bucket_id = 'materiais' and (select public.is_admin()))
+  with check (bucket_id = 'materiais' and (select public.is_admin()));
+drop policy if exists "logados baixam materiais liberados" on storage.objects;
+create policy "logados baixam materiais liberados" on storage.objects
+  for select to authenticated
+  using (
+    bucket_id = 'materiais'
+    and exists (
+      select 1 from public.materiais m
+      join public.lives l on l.id = m.live_id
+      where m.arquivo_path = objects.name and m.liberado and l.ativa
+    )
+  );
 
 -- ---------------------------------------------------------------------------
 -- 4) CHAT
---    Moderação: para apagar uma mensagem, exclua a linha no Table Editor.
---    Ela some na hora da tela de todo mundo.
 -- ---------------------------------------------------------------------------
 create table if not exists public.chat_mensagens (
   id          bigint generated always as identity primary key,
@@ -146,9 +237,15 @@ create policy "logados escrevem no chat aberto" on public.chat_mensagens
     user_id = (select auth.uid())
     and exists (select 1 from public.lives l where l.id = live_id and l.ativa and l.chat_aberto)
   );
+drop policy if exists "admin lê o chat" on public.chat_mensagens;
+create policy "admin lê o chat" on public.chat_mensagens
+  for select to authenticated using ((select public.is_admin()));
+drop policy if exists "admin apaga mensagens" on public.chat_mensagens;
+create policy "admin apaga mensagens" on public.chat_mensagens
+  for delete to authenticated using ((select public.is_admin()));
 
--- Preenche nome/selo a partir do cadastro (ninguém finge ser outra pessoa)
--- e segura flood: no máximo 1 mensagem a cada 2 segundos por pessoa.
+-- Preenche nome/selo a partir do cadastro (ninguém finge ser outra pessoa),
+-- barra quem foi silenciado e segura flood (1 mensagem a cada 2 segundos).
 create or replace function public.chat_antes_de_inserir()
 returns trigger
 language plpgsql
@@ -159,6 +256,9 @@ declare
   l public.leads%rowtype;
 begin
   select * into l from public.leads where id = new.user_id;
+  if coalesce(l.chat_bloqueado, false) then
+    raise exception 'CHAT: Você não pode enviar mensagens neste chat.';
+  end if;
   new.nome := coalesce(l.nome, 'Participante');
   new.equipe := coalesce(l.equipe, false);
   new.mensagem := trim(new.mensagem);
@@ -172,6 +272,7 @@ begin
   return new;
 end;
 $$;
+revoke all on function public.chat_antes_de_inserir() from public, anon, authenticated;
 
 drop trigger if exists chat_antes_de_inserir on public.chat_mensagens;
 create trigger chat_antes_de_inserir
@@ -179,7 +280,7 @@ create trigger chat_antes_de_inserir
   for each row execute function public.chat_antes_de_inserir();
 
 -- ---------------------------------------------------------------------------
--- 5) ACESSOS — quem entrou em qual aula (presença, relatórios, remarketing)
+-- 5) ACESSOS — quem entrou em qual aula (presença e relatórios)
 -- ---------------------------------------------------------------------------
 create table if not exists public.acessos (
   id          bigint generated always as identity primary key,
@@ -193,6 +294,9 @@ alter table public.acessos enable row level security;
 drop policy if exists "pessoa registra o próprio acesso" on public.acessos;
 create policy "pessoa registra o próprio acesso" on public.acessos
   for insert to authenticated with check (user_id = (select auth.uid()));
+drop policy if exists "admin vê os acessos" on public.acessos;
+create policy "admin vê os acessos" on public.acessos
+  for select to authenticated using ((select public.is_admin()));
 
 create or replace function public.acesso_atualiza_lead()
 returns trigger
@@ -205,6 +309,7 @@ begin
   return new;
 end;
 $$;
+revoke all on function public.acesso_atualiza_lead() from public, anon, authenticated;
 
 drop trigger if exists acesso_atualiza_lead on public.acessos;
 create trigger acesso_atualiza_lead
@@ -212,7 +317,58 @@ create trigger acesso_atualiza_lead
   for each row execute function public.acesso_atualiza_lead();
 
 -- ---------------------------------------------------------------------------
--- 6) TEMPO REAL — chat, materiais e status da aula atualizam sem recarregar
+-- 6) CONFIGURAÇÕES — textos da tela de entrada, editados no painel
+-- ---------------------------------------------------------------------------
+create table if not exists public.configuracoes (
+  chave       text primary key,
+  valor       text not null default '',
+  updated_at  timestamptz not null default now()
+);
+alter table public.configuracoes enable row level security;
+drop policy if exists "todos leem as configurações" on public.configuracoes;
+create policy "todos leem as configurações" on public.configuracoes
+  for select to anon, authenticated using (true);
+drop policy if exists "admin edita as configurações" on public.configuracoes;
+create policy "admin edita as configurações" on public.configuracoes
+  for all to authenticated
+  using ((select public.is_admin())) with check ((select public.is_admin()));
+
+-- ---------------------------------------------------------------------------
+-- 7) VISÕES DO PAINEL — respeitam as regras acima (só o admin vê os dados)
+-- ---------------------------------------------------------------------------
+drop view if exists public.painel_lives;
+create view public.painel_lives with (security_invoker = true) as
+select
+  l.id,
+  (select count(distinct a.user_id) from public.acessos a where a.live_id = l.id) as pessoas,
+  (select count(*) from public.chat_mensagens c where c.live_id = l.id)           as mensagens,
+  (select count(*) from public.materiais m where m.live_id = l.id)                as materiais
+from public.lives l;
+
+drop view if exists public.painel_presenca;
+create view public.painel_presenca with (security_invoker = true) as
+select
+  a.live_id, p.id, p.nome, p.email, p.whatsapp, p.empresa,
+  min(a.created_at) as primeiro_acesso,
+  count(*)          as entradas
+from public.acessos a
+join public.leads p on p.id = a.user_id
+group by a.live_id, p.id;
+
+drop view if exists public.painel_pessoas;
+create view public.painel_pessoas with (security_invoker = true) as
+select
+  p.id, p.nome, p.email, p.whatsapp, p.empresa, p.consentimento, p.consentimento_em,
+  p.utm_source, p.utm_medium, p.utm_campaign,
+  p.equipe, p.admin, p.chat_bloqueado, p.crm_status, p.crm_erro, p.ultimo_acesso, p.created_at,
+  (select count(distinct a.live_id) from public.acessos a where a.user_id = p.id) as aulas
+from public.leads p;
+
+revoke all on public.painel_lives, public.painel_presenca, public.painel_pessoas from anon;
+grant select on public.painel_lives, public.painel_presenca, public.painel_pessoas to authenticated;
+
+-- ---------------------------------------------------------------------------
+-- 8) TEMPO REAL — chat, materiais e status da aula atualizam sem recarregar
 -- ---------------------------------------------------------------------------
 do $$
 declare t text;
@@ -226,54 +382,3 @@ begin
     end if;
   end loop;
 end $$;
-
--- ---------------------------------------------------------------------------
--- 7) AULA DE EXEMPLO (edite à vontade no Table Editor)
--- ---------------------------------------------------------------------------
-insert into public.lives (slug, titulo, descricao, professor, youtube_id, status, inicio_em)
-values (
-  'aula-1',
-  'Tráfego pago que vira venda: do clique ao cliente',
-  'Uma aula prática sobre como planejar campanhas, ler métricas e transformar investimento em oportunidades de negócio.',
-  'Equipe Concept',
-  null,
-  'agendada',
-  now() + interval '2 days'
-)
-on conflict (slug) do nothing;
-
-insert into public.materiais (live_id, titulo, descricao, arquivo_url, tipo, tamanho, ordem, liberado)
-select l.id, x.titulo, x.descricao, x.url, x.tipo, x.tamanho, x.ordem, x.liberado
-from public.lives l
-cross join (values
-  ('Slides da aula', 'Apresentação completa em PDF.', 'https://conceptagencia.com.br/', 'PDF', '4,2 MB', 1, true),
-  ('Checklist de campanha', 'Os 25 pontos para revisar antes de publicar.', 'https://conceptagencia.com.br/', 'PDF', '1,1 MB', 2, false)
-) as x (titulo, descricao, url, tipo, tamanho, ordem, liberado)
-where l.slug = 'aula-1'
-  and not exists (select 1 from public.materiais m where m.live_id = l.id);
-
--- ---------------------------------------------------------------------------
--- CONSULTAS ÚTEIS (rode no SQL Editor quando precisar)
--- ---------------------------------------------------------------------------
--- Leads com quantidade de aulas assistidas:
---   select l.nome, l.email, l.whatsapp, l.empresa, l.created_at, l.crm_status,
---          count(a.id) as acessos
---   from public.leads l left join public.acessos a on a.user_id = l.id
---   group by l.id order by l.created_at desc;
---
--- Quem participou de uma aula específica:
---   select distinct l.nome, l.email, l.whatsapp
---   from public.acessos a join public.leads l on l.id = a.user_id
---   join public.lives v on v.id = a.live_id where v.slug = 'aula-1';
---
--- Marcar alguém da Concept (aparece com selo "Concept" no chat):
---   update public.leads set equipe = true where email = 'fulano@conceptagencia.com.br';
---
--- Colocar a aula no ar:
---   update public.lives set status = 'ao_vivo', youtube_id = 'COLE_O_ID_AQUI' where slug = 'aula-1';
---
--- Liberar um material na hora:
---   update public.materiais set liberado = true where titulo = 'Checklist de campanha';
---
--- Leads que falharam no envio ao CRM:
---   select nome, email, crm_erro, crm_ultimo_envio from public.leads where crm_status = 'erro';

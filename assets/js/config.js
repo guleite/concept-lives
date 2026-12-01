@@ -3,10 +3,10 @@
    É o ÚNICO arquivo que precisa ser editado para colocar o site no ar.
    ========================================================================== */
 window.CONCEPT_CONFIG = {
-  /* 1) SUPABASE  (Painel do Supabase → Project Settings → API)
+  /* 1) SUPABASE  (botão "Connect" no topo do projeto, no Supabase)
         Deixe em branco para rodar em MODO DEMONSTRAÇÃO (dados só no navegador). */
-  supabaseUrl: "",       // ex.: "https://abcdefghijk.supabase.co"
-  supabaseAnonKey: "",   // chave "anon public" (pode ficar no site, é pública)
+  supabaseUrl: "",       // Project URL, ex.: "https://abcdefghijk.supabase.co"
+  supabaseAnonKey: "",   // Publishable key, ex.: "sb_publishable_..." (é pública, pode ficar no site)
 
   /* 2) Marca / textos gerais */
   marca: {
@@ -35,7 +35,7 @@ window.CONCEPT_CONFIG = {
     materiais: [
       { id: "m1", titulo: "Slides da aula", descricao: "Apresentação completa em PDF.", arquivo_url: "assets/img/logo-concept-amarela.png", tipo: "PDF", tamanho: "4,2 MB" },
       { id: "m2", titulo: "Planilha de planejamento de mídia", descricao: "Modelo pronto para calcular verba, CPL e ROAS.", arquivo_url: "assets/img/logo-concept-amarela.png", tipo: "XLSX", tamanho: "180 KB" },
-      { id: "m3", titulo: "Checklist de campanha", descricao: "Os 25 pontos para revisar antes de publicar.", arquivo_url: "assets/img/logo-concept-amarela.png", tipo: "PDF", tamanho: "1,1 MB" },
+      { id: "m3", titulo: "Checklist de campanha", descricao: "Os 25 pontos para revisar antes de publicar.", arquivo_url: "assets/img/logo-concept-amarela.png", tipo: "PDF", tamanho: "1,1 MB", liberado: false },
     ],
   },
 };

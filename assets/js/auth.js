@@ -11,6 +11,23 @@
   U.$("#link-privacidade").href = U.safeUrl((cfg.marca && cfg.marca.politicaPrivacidade) || "#");
   U.demoBadge();
 
+  /* ---------- Textos editados no painel (Ajustes) ---------- */
+  var textos = U.$$("[data-cfg]").map(function (el) { return { el: el, chave: el.dataset.cfg, padrao: el.textContent }; });
+  function aplicaTextos(c) {
+    textos.forEach(function (t) {
+      var v = String((c && c[t.chave]) || "").trim() || t.padrao;
+      // destaque curto não quebra no meio
+      t.el.textContent = t.chave === "entrada_destaque" && v.length <= 16 ? v.replace(/ /g, " ") : v;
+    });
+    if (c && /^https?:\/\//i.test(c.politica_url || "")) U.$("#link-privacidade").href = c.politica_url;
+  }
+  // Aplica na hora o que ficou guardado da última visita e depois confere no banco.
+  try { aplicaTextos(JSON.parse(localStorage.getItem("cl_cfg"))); } catch (e) { /* sem cópia guardada */ }
+  API.getConfig().then(function (c) {
+    aplicaTextos(c);
+    localStorage.setItem("cl_cfg", JSON.stringify(c));
+  }).catch(function (e) { console.warn("[textos] usando os padrões:", e.message || e); });
+
   /* ---------- Animação de fundo ---------- */
   var wrap = U.$("#card-wrap");
   function cardCenter() {

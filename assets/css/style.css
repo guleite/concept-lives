@@ -272,7 +272,7 @@ input, textarea { font: inherit; }
   line-height: 1.08; letter-spacing: -0.03em;
   text-wrap: balance;
 }
-.hero__title .hl { color: var(--y); white-space: nowrap; }
+.hero__title .hl { color: var(--y); }
 .hero__lead { margin: 0; max-width: 34ch; font-size: clamp(16px, 1.15vw, 18px); color: var(--tx-3); line-height: 1.65; }
 
 /* Cartão de acesso */

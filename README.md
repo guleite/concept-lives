@@ -1,127 +1,133 @@
 # Concept Lives: plataforma de aulas ao vivo
 
-Página de cadastro/login com animação + página da aula com vídeo do YouTube, chat ao vivo e material para baixar.
-Os leads ficam salvos no **Supabase** e são enviados ao **CRM** da Concept Agência Digital.
+Entrada (cadastro/login), página da aula (vídeo do YouTube, chat ao vivo, materiais para baixar) e **painel** para cuidar de tudo sem mexer em código.
 
-**Demonstração online:** https://guleite.github.io/concept-lives/
-(roda em modo demonstração: crie uma conta qualquer para entrar; os dados ficam só no seu navegador)
+| Página | Para que serve |
+|---|---|
+| `index.html` | Cadastro e login |
+| `live.html` | A aula. Sem indicar qual, abre a que está ao vivo; depois a próxima agendada; depois a última |
+| `admin.html` | Painel: lives, materiais, chat, pessoas e textos |
 
-```
-├── index.html                 ← entrada (login / cadastro / esqueci a senha)
-├── live.html                  ← aula: vídeo, chat ao vivo, quem está assistindo, downloads
-├── assets/
-│   ├── js/config.js           ← ÚNICO arquivo que precisa ser editado
-│   ├── js/…                   ← lógica (não precisa mexer)
-│   ├── css/style.css          ← visual (cores e fontes no topo do arquivo)
-│   └── img/                   ← logos e favicon da Concept
-└── supabase/
-    ├── schema.sql             ← cria o banco inteiro (colar no SQL Editor)
-    └── functions/crm-lead/    ← envia o lead ao CRM (Edge Function)
-```
-
-- **Sem dependências e sem etapa de build:** HTML, CSS e JavaScript puros. É só subir os arquivos para a hospedagem.
-- **Fonte:** Archivo (Google Fonts, licença livre).
-- **Modo demonstração:** sem o Supabase configurado, o site funciona normalmente, mas os dados ficam só no navegador de quem testa.
+**Demonstração:** https://guleite.github.io/concept-lives/ e https://guleite.github.io/concept-lives/admin.html
+(sem banco de dados: cada pessoa vê só o que faz no próprio navegador)
 
 ---
 
-## Quanto custa por mês
+## Onde publicar
 
-| Peça | Onde | Custo |
+**HostGator guarda as páginas e o Supabase guarda os dados.** O GitHub fica como cópia do código e demonstração.
+
+| | HostGator + Supabase | GitHub Pages + Supabase |
 |---|---|---|
-| Site (HTML estático) | Hostinger/HostGator já contratada, num subdomínio como `lives.conceptagencia.com.br` | **R$ 0** |
-| Banco, login, chat em tempo real | Supabase plano Free | **R$ 0** |
-| Envio ao CRM | Edge Function do Supabase (500 mil chamadas/mês no Free) | **R$ 0** |
-| Vídeo | YouTube (live "Não listada") | **R$ 0** |
+| Endereço | `conceptagencia.com.br/lives` | `guleite.github.io/concept-lives` |
+| Permitido para o nosso uso | Sim | [O GitHub diz que não](https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits): nem para enviar senhas, nem como hospedagem de negócio |
+| Custo extra | R$ 0 (já pago) | R$ 0 |
+| Código público | Não | Sim |
+| Atualizar o site | Subir arquivos no cPanel (raro: o dia a dia é no painel) | Automático |
 
-**Limites do Supabase Free que importam aqui:**
-
-1. **Até 200 pessoas ao mesmo tempo no chat em tempo real.** Acima disso, o site muda sozinho para um plano B e atualiza o chat a cada 6 segundos. Para uma live grande, dá para subir para o **Pro (US$ 25/mês)** só no mês do evento: ele aguenta 500 conexões.
-2. **O projeto pausa depois de 7 dias sem uso.** Para evitar, crie um "ping" gratuito no [cron-job.org](https://cron-job.org) a cada 3 dias:
-   `GET https://SEU-PROJETO.supabase.co/rest/v1/lives?select=id&limit=1` com o header `apikey: SUA_CHAVE_PUBLICA`.
-3. **E-mails de autenticação:** o envio padrão do Supabase é bem limitado. Por isso, desligue a confirmação de e-mail (passo 3). Para o "esqueci minha senha" funcionar com volume, configure um SMTP próprio (e-mail da Hostinger ou Resend, grátis até 3.000/mês).
-4. **5 GB de tráfego/mês:** hospede os PDFs e planilhas na Hostinger ou no Google Drive, não no Storage do Supabase.
-5. **2 projetos grátis por conta.**
+Só o WordPress não bastaria: hospedagem compartilhada não segura um chat ao vivo. Por isso o banco fica no Supabase nas duas opções.
 
 ---
 
-## Colocar no ar (passo a passo)
+## Passo a passo
 
-### 1. Criar o projeto no Supabase
-[supabase.com](https://supabase.com) → New project → região **South America (São Paulo)**.
+### Parte 1: banco de dados (Supabase, uns 15 minutos)
 
-### 2. Criar o banco
-**SQL Editor** → New query → cole todo o `supabase/schema.sql` → **Run**.
-Isso cria as tabelas `leads`, `lives`, `materiais`, `chat_mensagens` e `acessos`, as regras de segurança, o tempo real e uma aula de exemplo.
+1. Crie a conta em [supabase.com](https://supabase.com) → **New project** → região **São Paulo**.
+2. **SQL Editor** → **New query** → cole todo o arquivo `supabase/schema.sql` → **Run**.
+3. **Authentication → Sign In / Providers → Email** → desligue **Confirm email** → salve.
+4. **Authentication → URL Configuration**
+   - Site URL: `https://conceptagencia.com.br/lives/`
+   - Redirect URLs: `https://conceptagencia.com.br/lives/**`
+5. Botão **Connect** (no topo): copie a **Project URL** e a **Publishable key** (`sb_publishable_...`).
 
-### 3. Configurar o login
-- **Authentication → Sign In / Providers → Email:** desligue **Confirm email**. Assim a pessoa entra na aula na hora em que se cadastra.
-- **Authentication → URL Configuration:**
-  - Site URL: `https://lives.conceptagencia.com.br`
-  - Redirect URLs: `https://lives.conceptagencia.com.br/**`
+> A chave *publishable* pode ficar no site. A chave *secret* nunca: nem no site, nem no GitHub, nem em mensagem.
 
-### 4. Ligar o site ao Supabase
-**Project Settings → API Keys** → copie a *Project URL* e a chave pública (*publishable* ou *anon*) para `assets/js/config.js`:
-```js
-supabaseUrl: "https://abcdefghijk.supabase.co",
-supabaseAnonKey: "sb_publishable_...",
-```
-> A chave pública pode ficar no site. **Nunca** coloque a chave `service_role`/secret no site nem no repositório.
+### Parte 2: site na HostGator (uns 10 minutos)
 
-### 5. Ligar o CRM
-**Edge Functions → Deploy a new function → Via editor** → nome `crm-lead` → cole `supabase/functions/crm-lead/index.ts` → **Deploy**.
-Depois, em **Edge Functions → Secrets**, configure **um** dos caminhos abaixo:
+1. cPanel → **Gerenciador de Arquivos** → abra a pasta onde está o WordPress (a que tem `wp-config.php`, em geral `public_html`).
+2. Crie a pasta **lives** e entre nela.
+3. **Carregar** → envie `concept-lives-hostgator.zip` → botão direito → **Extrair** → apague o zip.
+4. Abra `assets/js/config.js` (botão direito → **Edit**), cole a URL e a chave nas duas linhas indicadas e salve:
+   ```js
+   supabaseUrl: "https://abcdefghijk.supabase.co",
+   supabaseAnonKey: "sb_publishable_...",
+   ```
+5. Abra `https://conceptagencia.com.br/lives/`. Se o selo "Modo demonstração" sumiu, está ligado ao banco.
+
+O WordPress não é afetado: ele só responde por endereços que não existem como pasta. Só não crie uma página do WordPress com o endereço `/lives`.
+
+### Parte 3: virar administrador (uma vez)
+
+1. Cadastre-se pela tela de entrada do site.
+2. No Supabase, **SQL Editor**, rode com o seu e-mail:
+   ```sql
+   update public.leads set admin = true, equipe = true
+   where email = 'seu-email@conceptagencia.com.br';
+   ```
+3. Entre em `https://conceptagencia.com.br/lives/admin.html`.
+
+Os próximos administradores são liberados no próprio painel, em **Pessoas**.
+
+### Parte 4: antes da primeira live
+
+- **E-mail do "esqueci minha senha":** sem configurar, o Supabase só envia para a equipe do projeto. Crie um e-mail no cPanel (ex.: `lives@conceptagencia.com.br`) e preencha em **Authentication → Emails → SMTP Settings** (servidor `mail.conceptagencia.com.br`, porta `465`, usuário e senha do e-mail; confira os dados em cPanel → Contas de Email → Connect Devices).
+- **Não deixar pausar:** no plano grátis o banco pausa após 1 semana sem uso. Em [cron-job.org](https://cron-job.org), crie uma visita a cada 3 dias a `https://SEU-PROJETO.supabase.co/rest/v1/configuracoes?select=chave&limit=1` com o cabeçalho `apikey: SUA_CHAVE_PUBLISHABLE`.
+- **CRM:** veja abaixo.
+
+---
+
+## Usando o painel
+
+| Quero… | Onde |
+|---|---|
+| Cadastrar uma live | **Lives → Nova live**. O link é criado a partir do título |
+| Colocar no ar | **Entrar ao vivo** → cole o link do YouTube. O vídeo aparece para todos sem recarregar |
+| Cadastrar material | Abra a live → **Materiais → Adicionar**. Envie o arquivo (até 50 MB) ou cole um link |
+| Liberar um material durante a aula | Ligue **Liberado**. Aparece na tela de todos com aviso |
+| Cuidar do chat | Abra a live → **Chat**: apagar mensagem, silenciar pessoa, responder, abrir e fechar |
+| Ver quem entrou | Abra a live → **Presença** → **Baixar planilha** |
+| Ver e exportar cadastros | **Pessoas** → busca, filtros e **Baixar planilha** (abre no Excel) |
+| Dar acesso à equipe | **Pessoas** → clique no nome → selo no chat e acesso ao painel |
+| Atender pedido de exclusão (LGPD) | **Pessoas** → clique no nome → **Excluir cadastro** |
+| Mudar os textos da entrada | **Ajustes** |
+
+No YouTube, crie a transmissão como **Não listada** e deixe **Permitir incorporação** ligado.
+
+Os links aceitam UTM (`live.html?aula=minha-live&utm_source=instagram`), que fica salvo no cadastro.
+
+---
+
+## Ligar o CRM
+
+**Edge Functions → Deploy a new function → Via editor** → nome `crm-lead` → cole `supabase/functions/crm-lead/index.ts` → **Deploy**. Depois, em **Secrets**, configure um caminho:
 
 | CRM | Secrets |
 |---|---|
-| Qualquer CRM com webhook (Kommo, Pipedrive, RD CRM, n8n, Make, Zapier…) | `CRM_PROVIDER=webhook` · `CRM_WEBHOOK_URL=…` · (opcional) `CRM_WEBHOOK_TOKEN=…` |
+| Qualquer CRM com webhook (Kommo, Pipedrive, n8n, Make, Zapier…) | `CRM_PROVIDER=webhook` · `CRM_WEBHOOK_URL=…` · (opcional) `CRM_WEBHOOK_TOKEN=…` |
 | RD Station Marketing | `CRM_PROVIDER=rdstation` · `RD_API_KEY=…` |
 | HubSpot | `CRM_PROVIDER=hubspot` · `HUBSPOT_TOKEN=…` |
 
-O lead é enviado quando a pessoa entra na aula: primeiro como **`cadastro`** e, nas aulas seguintes, como **`acesso_live`** (no máximo 1 vez a cada 6h por aula).
-Se o envio falhar, o lead **não se perde**: ele continua na tabela `leads` com `crm_status = 'erro'` e o motivo em `crm_erro`.
-
-### 6. Publicar na Hostinger
-hPanel → **Domínios → Subdomínios** → crie `lives` → **Gerenciador de Arquivos** → na pasta do subdomínio envie `index.html`, `live.html` e a pasta `assets/` (a pasta `supabase/` **não** vai para a hospedagem) → ative o **SSL**.
-
-### 7. YouTube
-Crie a transmissão como **Não listada** (só quem está logado no site encontra) e deixe **Permitir incorporação** ligado. Copie o ID ou o link da live.
+O lead é enviado quando a pessoa entra na aula (`cadastro` na primeira vez, `acesso_live` nas próximas). Se falhar, ele continua salvo e aparece em **Pessoas → Erro no CRM**; o envio é tentado de novo na próxima entrada.
 
 ---
 
-## No dia da live (tudo pelo Table Editor do Supabase, sem mexer em código)
+## Limites do plano grátis do Supabase
 
-| Quero… | Faça |
+| Limite | Na prática |
 |---|---|
-| Mostrar contagem regressiva | `lives`: `status = agendada` e `inicio_em` com data/hora |
-| Colocar o vídeo no ar | `lives`: cole o link em `youtube_id` e mude `status` para `ao_vivo`. Aparece para todos **sem recarregar** |
-| Liberar um material na hora | `materiais`: `liberado = true`. Aparece na tela de todos com aviso |
-| Responder como Concept no chat | `leads`: `equipe = true` no seu cadastro. Suas mensagens ganham o selo "Concept" |
-| Apagar uma mensagem | `chat_mensagens`: exclua a linha. Some na hora para todos |
-| Fechar o chat | `lives`: `chat_aberto = false` |
-| Ter várias aulas | uma linha por aula em `lives`; link: `live.html?aula=slug-da-aula` |
-| Exportar leads | `leads` → Export to CSV (consultas prontas no fim do `schema.sql`) |
-
-Os links aceitam UTM (`?utm_source=instagram&utm_campaign=aula1`), que vai junto com o lead para o CRM.
+| 200 conexões em tempo real | Acima disso o chat atualiza a cada 6 segundos. O Pro (US$ 25/mês) aguenta 500 |
+| 5 GB de tráfego por mês | Um PDF de 5 MB baixado por 500 pessoas usa 2,5 GB. Para arquivos grandes, use link do Drive |
+| 1 GB de arquivos, 50 MB cada | Vídeos: sempre por link |
+| Pausa após 1 semana sem uso | Resolvido com a visita automática da Parte 4 |
 
 ---
 
-## E o Lovable?
+## Atualizar o site depois
 
-Não é obrigatório: o Supabase funciona com qualquer site, e este já está pronto e no visual da Concept.
-O plano **Pro** do Lovable permite duas formas de usá-lo:
+Envie os arquivos novos por cima dos antigos na pasta `lives`, **menos o `assets/js/config.js`** (é ele que tem as suas chaves).
 
-- **Recriar este site no Lovable** (em React), ligado ao **mesmo projeto Supabase** (Lovable → Integrations → Supabase). A vantagem é que a equipe passa a editar por prompt e a hospedagem com domínio próprio já está incluída no Pro. O custo é que cada alteração consome créditos.
-- **Usar o Lovable Cloud** em vez de um Supabase próprio: é mais simples de conectar, mas o banco fica dentro da conta do Lovable e o uso acima da franquia mensal consome créditos.
-
-Para gastar o mínimo, a melhor combinação é **site na Hostinger + Supabase Free próprio**.
-
----
-
-## Testar localmente
-
-Dentro da pasta do projeto:
+Testar no computador, dentro da pasta do projeto:
 ```powershell
 python -m http.server 5520
 ```
-Depois abra http://localhost:5520 no navegador.

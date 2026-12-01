@@ -46,8 +46,10 @@
       box.className = "toasts";
       box.setAttribute("role", "status");
       box.setAttribute("aria-live", "polite");
-      document.body.appendChild(box);
     }
+    // Com uma janela aberta, o aviso precisa ficar dentro dela para aparecer por cima.
+    var host = U.$("dialog[open]") || document.body;
+    if (box.parentNode !== host) host.appendChild(box);
     var t = document.createElement("div");
     t.className = "toast" + (tipo ? " toast--" + tipo : "");
     var i = document.createElement("span");

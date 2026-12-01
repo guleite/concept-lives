@@ -11,3 +11,6 @@ supabase/.branches/
 
 # Documentos internos
 *.pdf
+
+# Pacote para a hospedagem
+*.zip

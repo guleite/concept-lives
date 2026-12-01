@@ -16,6 +16,7 @@
   var me = (await API.getProfile()) || { id: session.user.id, nome: session.user.email, equipe: false };
   $("#me-avatar").textContent = U.initials(me.nome);
   $("#me-name").textContent = U.firstName(me.nome);
+  $("#painel").hidden = !me.admin;
   $("#logout").addEventListener("click", async function () {
     await API.signOut();
     location.replace(U.carryParams("index.html"));
@@ -310,16 +311,22 @@
     count.textContent = items.length;
     if (!items.length) {
       grid.innerHTML = '<div class="dl-empty"><span class="dot dot--y"></span><span>O material complementar será liberado durante a aula. Ele aparece aqui na hora, sem precisar atualizar a página.</span></div>';
+      firstLoad = false;
       return;
     }
     var fresh = [];
     items.forEach(function (m, i) {
       var a = document.createElement("a");
       a.className = "dl-card";
-      a.href = U.safeUrl(m.arquivo_url);
-      a.target = "_blank";
-      a.rel = "noopener";
-      a.setAttribute("download", "");
+      if (m.arquivo_path) {
+        a.href = "#materiais";
+        a.addEventListener("click", function (e) { e.preventDefault(); baixar(m, a); });
+      } else {
+        a.href = U.safeUrl(m.arquivo_url);
+        a.target = "_blank";
+        a.rel = "noopener";
+        a.setAttribute("download", "");
+      }
       a.style.animationDelay = i * 60 + "ms";
       if (!firstLoad && !shownMat.has(m.id)) { a.classList.add("is-new"); fresh.push(m); }
       shownMat.add(m.id);
@@ -351,6 +358,24 @@
     });
     fresh.forEach(function (m) { U.toast("Material liberado: " + m.titulo, "y", 6000); });
     firstLoad = false;
+  }
+
+  // Arquivo enviado pelo painel: pede um link temporário na hora do clique.
+  async function baixar(m, card) {
+    if (card.dataset.busy) return;
+    card.dataset.busy = "1";
+    try {
+      var l = document.createElement("a");
+      l.href = await API.urlMaterial(m);
+      l.download = API.nomeArquivo(m);
+      document.body.appendChild(l);
+      l.click();
+      l.remove();
+    } catch (e) {
+      console.error(e);
+      U.toast("Não foi possível baixar agora. Tente de novo em instantes.", "err");
+    }
+    delete card.dataset.busy;
   }
 
   async function loadMateriais() {
