@@ -60,7 +60,7 @@ body {
   -moz-osx-font-smoothing: grayscale;
 }
 
-img { max-width: 100%; display: block; }
+img { max-width: 100%; height: auto; display: block; }
 a { color: inherit; }
 button { font: inherit; color: inherit; cursor: pointer; }
 input, textarea { font: inherit; }
@@ -559,7 +559,7 @@ html.from-warp .boot.is-done { --hole: 101%; opacity: 0; visibility: hidden; }
 }
 .chat__head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 20px; border-bottom: 1px solid var(--line); }
 .chat__title { margin: 0; display: flex; align-items: center; gap: 10px; font-family: var(--font); font-weight: 600; font-size: 15px; letter-spacing: -0.005em; }
-.chat__title img { width: 16px; }
+.chat__title img { flex: none; width: 18px; height: auto; }
 .chat__body { position: relative; flex: 1; min-height: 0; }
 .chat__list {
   list-style: none; margin: 0; padding: 16px 14px 18px;
